@@ -1,6 +1,6 @@
 {
   "name": "serverless-mcp",
-  "version": "0.1.2",
+  "version": "0.1.4",
   "description": "A modern TypeScript package implementing the Model Context Protocol with modular architecture and AWS Lambda streaming support",
   "type": "module",
   "main": "./dist/index.js",
@@ -49,7 +49,7 @@
     "build": "npm run clean && npm run build:types && npm run build:esm",
     "build:all": "npm run build:types && npm run build:esm",
     "build:types": "tsc -p tsconfig.build.json",
-    "build:esm": "esbuild $(find src -name '*.ts' -not -name '*.test.ts' | tr '\\n' ' ') --platform=node --target=node22 --format=esm --outdir=dist",
+    "build:esm": "esbuild $(find src -name '*.ts' -not -name '*.test.ts' -not -name '*.spec.ts' | tr '\\n' ' ') --platform=node --target=node22 --format=esm --outdir=dist",
     "dev": "tsx watch src/index.ts",
     "test": "vitest run && pnpm tsc --noEmit && pnpm lint",
     "test:watch": "vitest",

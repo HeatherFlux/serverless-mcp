@@ -7,6 +7,10 @@ examples/
 *.test.js
 *.spec.ts
 *.spec.js
+**/__mocks__/**
+**/__tests__/**
+**/test/**
+**/tests/**
 vitest.config.ts
 coverage/
 

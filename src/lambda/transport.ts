@@ -1,4 +1,4 @@
-import type { APIGatewayProxyEvent, Context } from 'aws-lambda';
+import type { APIGatewayProxyEvent, APIGatewayProxyResult, Context } from 'aws-lambda';
 import type { JsonRpcMessage } from '../core/types.js';
 import type { Transport, TransportMetrics } from '../transports/types.js';
 import type {
@@ -16,10 +16,7 @@ interface AwsLambda {
 export class LambdaStreamingTransport implements Transport {
   private messageHandler?: (message: JsonRpcMessage) => void;
   private connected = false;
-  private currentStream?: {
-    write: (chunk: string) => void;
-    end: () => void;
-  };
+  private pendingResponses = new Map<string | number, any>();
   private metrics: TransportMetrics = {
     messagesSent: 0,
     messagesReceived: 0,
@@ -49,7 +46,7 @@ export class LambdaStreamingTransport implements Transport {
     const handler = async (
       event: APIGatewayProxyEvent,
       context: Context,
-    ): Promise<StreamifyResponse> => {
+    ): Promise<APIGatewayProxyResult | StreamifyResponse> => {
       this.connected = true;
       this.metrics.connectionTime = Date.now();
 
@@ -99,7 +96,7 @@ export class LambdaStreamingTransport implements Transport {
   private async handleLambdaEvent(
     event: APIGatewayProxyEvent,
     context: LambdaInvocationContext,
-  ): Promise<StreamifyResponse> {
+  ): Promise<APIGatewayProxyResult | StreamifyResponse> {
     const mcpEvent: LambdaMcpEvent = {
       httpMethod: event.httpMethod as 'POST' | 'GET' | 'OPTIONS',
       path: event.path,
@@ -123,7 +120,7 @@ export class LambdaStreamingTransport implements Transport {
     }
 
     if (mcpEvent.httpMethod === 'GET') {
-      return this.handleGetRequest(mcpEvent, context);
+      return this.handleHealthCheck(mcpEvent, context);
     }
 
     return {
@@ -135,8 +132,8 @@ export class LambdaStreamingTransport implements Transport {
 
   private async handlePostRequest(
     event: LambdaMcpEvent,
-    context: LambdaInvocationContext,
-  ): Promise<StreamifyResponse> {
+    _context: LambdaInvocationContext,
+  ): Promise<APIGatewayProxyResult | StreamifyResponse> {
     if (!event.body) {
       return {
         statusCode: 400,
@@ -171,17 +168,45 @@ export class LambdaStreamingTransport implements Transport {
       const message = JSON.parse(body) as JsonRpcMessage;
       this.metrics.messagesReceived++;
 
+      // Process the message and wait for response
       if (this.messageHandler) {
-        this.messageHandler(message);
+        // Only wait for response if this is a request (has id), not a notification
+        if ('id' in message && message.id !== undefined) {
+          const responsePromise = this.waitForResponse(message.id);
+          this.messageHandler(message);
+          const response = await responsePromise;
+          
+          const responseBody = JSON.stringify(response);
+          this.metrics.bytesSent += Buffer.byteLength(responseBody, 'utf-8');
+          this.metrics.messagesSent++;
+
+          return {
+            statusCode: 200,
+            headers: {
+              ...this.getCorsHeaders(),
+              'Content-Type': 'application/json',
+            },
+            body: responseBody,
+          };
+        } else {
+          // Handle notification (no response expected)
+          this.messageHandler(message);
+          return {
+            statusCode: 204, // No Content
+            headers: this.getCorsHeaders(),
+            body: '',
+          };
+        }
       }
 
       return {
-        statusCode: 200,
-        headers: {
-          ...this.getCorsHeaders(),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ status: 'received', requestId: context.requestId }),
+        statusCode: 500,
+        headers: this.getCorsHeaders(),
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: ('id' in message) ? message.id : null,
+          error: { code: -32603, message: 'Internal error: No message handler' },
+        }),
       };
     } catch (error) {
       this.metrics.errors++;
@@ -202,53 +227,42 @@ export class LambdaStreamingTransport implements Transport {
     }
   }
 
-  private async handleGetRequest(
+  private async handleHealthCheck(
     _event: LambdaMcpEvent,
     context: LambdaInvocationContext,
-  ): Promise<StreamifyResponse> {
-    // For Lambda streaming, we need to return a streaming response
-    const response: StreamifyResponse = {
+  ): Promise<APIGatewayProxyResult | StreamifyResponse> {
+    return {
       statusCode: 200,
       headers: {
         ...this.getCorsHeaders(),
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        Connection: 'keep-alive',
+        'Content-Type': 'application/json',
       },
+      body: JSON.stringify({
+        status: 'healthy',
+        requestId: context.requestId,
+        functionName: context.functionName,
+        functionVersion: context.functionVersion,
+        remainingTime: context.remainingTimeInMillis,
+        timestamp: new Date().toISOString(),
+        metrics: this.getMetrics(),
+      }),
     };
-
-    // If streaming is available, set up the stream
-    if (response.write && response.end) {
-      this.currentStream = {
-        write: response.write,
-        end: response.end,
-      };
-
-      // Send initial connection event
-      this.writeSSE('connected', { status: 'connected', requestId: context.requestId });
-
-      // Set timeout to prevent Lambda from hanging
-      setTimeout(
-        () => {
-          this.writeSSE('timeout', { status: 'timeout' });
-          this.currentStream?.end();
-          this.currentStream = undefined;
-        },
-        Math.min(this.options.timeout, context.remainingTimeInMillis - 5000),
-      );
-    } else {
-      // Fallback for non-streaming Lambda
-      response.body = 'data: {"status":"connected"}\n\n';
-    }
-
-    return response;
   }
 
-  private writeSSE(event: string, data: any): void {
-    if (this.currentStream) {
-      const message = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-      this.currentStream.write(message);
-    }
+  private waitForResponse(messageId: string | number | null): Promise<JsonRpcMessage> {
+    return new Promise((resolve, reject) => {
+      if (messageId === null || messageId === undefined) {
+        reject(new Error('Cannot wait for response without message ID'));
+        return;
+      }
+
+      const timeout = setTimeout(() => {
+        this.pendingResponses.delete(messageId);
+        reject(new Error('Response timeout'));
+      }, this.options.timeout);
+
+      this.pendingResponses.set(messageId, { resolve, reject, timeout });
+    });
   }
 
   private getCorsHeaders(): Record<string, string> {
@@ -285,11 +299,20 @@ export class LambdaStreamingTransport implements Transport {
       throw new Error(`Message too large: ${serialized.length} bytes`);
     }
 
-    this.metrics.bytesSent += Buffer.byteLength(serialized, 'utf-8');
-    this.metrics.messagesSent++;
+    // Resolve pending response if this is a response message
+    if (('result' in message || 'error' in message) && 'id' in message && message.id !== null) {
+      const pending = this.pendingResponses.get(message.id);
+      if (pending) {
+        clearTimeout(pending.timeout);
+        this.pendingResponses.delete(message.id);
+        pending.resolve(message);
+        return;
+      }
+    }
 
-    if (this.currentStream) {
-      this.writeSSE('message', message);
+    // For notifications or other messages without pending responses
+    if (this.options.enableLogs) {
+      console.log('Message sent:', message);
     }
   }
 
@@ -300,11 +323,12 @@ export class LambdaStreamingTransport implements Transport {
   async close(): Promise<void> {
     this.connected = false;
 
-    if (this.currentStream) {
-      this.writeSSE('close', { status: 'closing' });
-      this.currentStream.end();
-      this.currentStream = undefined;
+    // Clean up any pending responses
+    for (const [, pending] of this.pendingResponses) {
+      clearTimeout(pending.timeout);
+      pending.reject(new Error('Transport closed'));
     }
+    this.pendingResponses.clear();
   }
 
   isConnected(): boolean {

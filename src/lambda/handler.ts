@@ -1,7 +1,6 @@
-import type { APIGatewayProxyEvent, APIGatewayProxyResult, Context } from 'aws-lambda';
 import { McpServer } from '../core/server.js';
 import { LambdaStreamingTransport } from './transport.js';
-import type { LambdaTransportOptions, StreamifyResponse } from './types.js';
+import type { LambdaHandler, LambdaTransportOptions } from './types.js';
 
 export interface LambdaMcpServerOptions {
   name: string;
@@ -24,10 +23,7 @@ export class LambdaMcpHandler {
   }
 
   // Get the Lambda handler function
-  getHandler(): (
-    event: APIGatewayProxyEvent,
-    context: Context,
-  ) => Promise<APIGatewayProxyResult | StreamifyResponse> {
+  getHandler(): LambdaHandler {
     return this.transport.createHandler();
   }
 
@@ -51,10 +47,7 @@ export class LambdaMcpHandler {
   static create(
     options: LambdaMcpServerOptions,
     setup?: (server: McpServer) => void,
-  ): (
-    event: APIGatewayProxyEvent,
-    context: Context,
-  ) => Promise<APIGatewayProxyResult | StreamifyResponse> {
+  ): LambdaHandler {
     const handler = new LambdaMcpHandler(options);
 
     if (setup) {

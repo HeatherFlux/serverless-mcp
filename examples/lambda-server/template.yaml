@@ -1,0 +1,76 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Serverless MCP Lambda Function with Streaming Response
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - prod
+    Description: Environment name for the deployment
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 512
+    Runtime: nodejs20.x
+    Architectures:
+      - x86_64
+
+Resources:
+  McpLambdaFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub 'serverless-mcp-${Environment}'
+      CodeUri: dist/
+      Handler: index.handler
+      Description: Serverless MCP Lambda with streaming response support
+      Environment:
+        Variables:
+          NODE_ENV: !Ref Environment
+          LOG_LEVEL: INFO
+      # Enable response streaming for large responses
+      InvokeMode: RESPONSE_STREAM
+      FunctionUrlConfig:
+        AuthType: NONE
+        InvokeMode: RESPONSE_STREAM
+        Cors:
+          AllowOrigins:
+            - '*'
+          AllowMethods:
+            - GET
+            - POST
+            - OPTIONS
+          AllowHeaders:
+            - Content-Type
+            - Authorization
+            - X-Requested-With
+          MaxAge: 86400
+            
+  # CloudWatch Log Group
+  McpLambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/serverless-mcp-${Environment}'
+      RetentionInDays: 7
+
+Outputs:
+  FunctionUrl:
+    Description: Lambda Function URL
+    Value: !GetAtt McpLambdaFunctionUrl.FunctionUrl
+    Export:
+      Name: !Sub '${AWS::StackName}-FunctionUrl'
+      
+  FunctionArn:
+    Description: Lambda Function ARN
+    Value: !GetAtt McpLambdaFunction.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-FunctionArn'
+      
+  FunctionName:
+    Description: Lambda Function Name
+    Value: !Ref McpLambdaFunction
+    Export:
+      Name: !Sub '${AWS::StackName}-FunctionName'

@@ -1,18 +1,30 @@
 {
   "name": "lambda-mcp-server-example",
   "version": "1.0.0",
-  "description": "AWS Lambda MCP server example using serverless-mcp",
+  "description": "AWS Lambda MCP server example with streaming response support",
   "type": "module",
-  "main": "index.js",
+  "main": "dist/index.js",
   "scripts": {
-    "build": "esbuild index.ts --bundle --platform=node --target=node18 --format=esm --outfile=dist/index.js --external:aws-lambda",
-    "package": "zip -j dist/lambda.zip dist/index.js"
+    "build": "npm run build:handler && npm run build:client",
+    "build:handler": "esbuild index.ts --bundle --platform=node --target=node20 --format=esm --outfile=dist/index.js --external:aws-lambda --banner:js='import { createRequire } from \"module\"; const require = createRequire(import.meta.url); const awslambda = globalThis.awslambda || {};'",
+    "build:client": "esbuild test-client.ts --bundle --platform=node --target=node20 --format=esm --outfile=dist/test-client.js",
+    "deploy": "npm run build:handler && sam deploy --guided",
+    "deploy:quick": "npm run build:handler && sam deploy",
+    "local": "npm run build:handler && sam local start-lambda-url --warm-containers EAGER",
+    "test:local": "LAMBDA_FUNCTION_URL=http://localhost:3001 tsx test-client.ts",
+    "test:client": "tsx test-client.ts",
+    "test:deployed": "npm run test:client -- $(aws cloudformation describe-stacks --stack-name serverless-mcp-stack --query 'Stacks[0].Outputs[?OutputKey==`FunctionUrl`].OutputValue' --output text)",
+    "test:perf": "npm run test:client -- --perf",
+    "logs": "sam logs -n McpLambdaFunction --stack-name serverless-mcp-stack -t",
+    "validate": "sam validate --lint",
+    "clean": "rm -rf dist .aws-sam"
   },
   "dependencies": {
     "serverless-mcp": "workspace:*",
     "@types/aws-lambda": "^8.10.143"
   },
   "devDependencies": {
-    "esbuild": "^0.24.2"
+    "esbuild": "^0.24.2",
+    "tsx": "^4.19.2"
   }
 }

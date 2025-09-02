@@ -1,19 +1,17 @@
-import type { APIGatewayProxyEvent, Context } from 'aws-lambda';
+import type { APIGatewayProxyEvent, APIGatewayProxyResult, Context } from 'aws-lambda';
 
+// AWS Lambda response streaming types
 export interface StreamifyResponse {
   statusCode: number;
   headers?: Record<string, string>;
   body?: string;
   isBase64Encoded?: boolean;
-  // AWS Lambda streaming extensions
-  write?: (chunk: string) => void;
-  end?: () => void;
 }
 
-export type LambdaStreamingHandler = (
+export type LambdaHandler = (
   event: APIGatewayProxyEvent,
   context: Context,
-) => Promise<StreamifyResponse> | StreamifyResponse;
+) => Promise<APIGatewayProxyResult | StreamifyResponse>;
 
 export interface LambdaTransportOptions {
   cors?: {
@@ -43,5 +41,3 @@ export interface LambdaMcpEvent {
   isBase64Encoded?: boolean;
   queryStringParameters?: Record<string, string>;
 }
-
-export type LambdaStreamingCallback = (error: Error | null, result?: StreamifyResponse) => void;
