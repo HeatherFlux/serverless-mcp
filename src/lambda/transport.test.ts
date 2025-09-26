@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { LambdaStreamingTransport } from './transport.js';
 import type { APIGatewayProxyEvent, Context } from 'aws-lambda';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JsonRpcMessage } from '../core/types.js';
+import { LambdaStreamingTransport } from './transport.js';
 
 describe('LambdaStreamingTransport', () => {
   let transport: LambdaStreamingTransport;
@@ -95,7 +95,7 @@ describe('LambdaStreamingTransport', () => {
             transport.send({
               jsonrpc: '2.0',
               id: msg.id,
-              result: { success: true }
+              result: { success: true },
             });
           }, 10);
         }
@@ -139,7 +139,7 @@ describe('LambdaStreamingTransport', () => {
             transport.send({
               jsonrpc: '2.0',
               id: msg.id,
-              result: { success: true }
+              result: { success: true },
             });
           }, 10);
         }
@@ -309,7 +309,7 @@ describe('LambdaStreamingTransport', () => {
 
       // Now try to send a message
       const message = { jsonrpc: '2.0' as const, method: 'test', id: 1 };
-      
+
       // Since we can't easily test the actual streaming, just verify metrics
       const metrics = transport.getMetrics();
       expect(metrics.messagesReceived).toBe(0);
