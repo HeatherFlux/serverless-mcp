@@ -114,12 +114,16 @@ export function param(
 export abstract class ToolHandler {
   getTools(): ToolDefinition[] {
     const metadata = getToolMetadata(this.constructor);
-    return Array.from(metadata.tools.values());
+    return Array.from(metadata.tools.values(), (definition) => ({
+      ...definition,
+      handler: definition.handler.bind(this),
+    }));
   }
 
   getTool(name: string): ToolDefinition | undefined {
     const metadata = getToolMetadata(this.constructor);
-    return metadata.tools.get(name);
+    const definition = metadata.tools.get(name);
+    return definition && { ...definition, handler: definition.handler.bind(this) };
   }
 
   hasTool(name: string): boolean {

@@ -34,18 +34,18 @@ export const createTimingMiddleware = (): ToolMiddleware => {
     try {
       const result = await next();
       const executionTime = Date.now() - start;
-      console.log(`Tool ${context.toolName} executed in ${executionTime}ms`);
+      console.error(`Tool ${context.toolName} executed in ${executionTime}ms`);
       return result;
     } catch (error) {
       const executionTime = Date.now() - start;
-      console.log(`Tool ${context.toolName} failed after ${executionTime}ms`);
+      console.error(`Tool ${context.toolName} failed after ${executionTime}ms`);
       throw error;
     }
   };
 };
 
 export const createLoggingMiddleware = (
-  logger: (level: string, message: string, meta?: any) => void = console.log,
+  logger: (level: string, message: string, meta?: any) => void = console.error,
 ): ToolMiddleware => {
   return async (context, next) => {
     logger('info', `Executing tool: ${context.toolName}`, {
@@ -69,13 +69,18 @@ export const createLoggingMiddleware = (
 
 export const createTimeoutMiddleware = (timeoutMs: number): ToolMiddleware => {
   return async (context, next) => {
+    let timer: NodeJS.Timeout | undefined;
     const timeoutPromise = new Promise((_, reject) => {
-      setTimeout(() => {
+      timer = setTimeout(() => {
         reject(new Error(`Tool ${context.toolName} timed out after ${timeoutMs}ms`));
       }, timeoutMs);
     });
 
-    return Promise.race([next(), timeoutPromise]);
+    try {
+      return await Promise.race([next(), timeoutPromise]);
+    } finally {
+      clearTimeout(timer);
+    }
   };
 };
 

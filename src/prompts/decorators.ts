@@ -65,12 +65,16 @@ export function promptArg(name: string, description?: string, required = false) 
 export abstract class PromptHandler {
   getPrompts(): PromptDefinition[] {
     const metadata = getPromptMetadata(this.constructor);
-    return Array.from(metadata.prompts.values());
+    return Array.from(metadata.prompts.values(), (definition) => ({
+      ...definition,
+      handler: definition.handler.bind(this),
+    }));
   }
 
   getPrompt(name: string): PromptDefinition | undefined {
     const metadata = getPromptMetadata(this.constructor);
-    return metadata.prompts.get(name);
+    const definition = metadata.prompts.get(name);
+    return definition && { ...definition, handler: definition.handler.bind(this) };
   }
 
   hasPrompt(name: string): boolean {

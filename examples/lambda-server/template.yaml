@@ -36,19 +36,9 @@ Resources:
       FunctionUrlConfig:
         AuthType: NONE
         InvokeMode: RESPONSE_STREAM
-        Cors:
-          AllowOrigins:
-            - '*'
-          AllowMethods:
-            - GET
-            - POST
-            - OPTIONS
-          AllowHeaders:
-            - Content-Type
-            - Authorization
-            - X-Requested-With
-          MaxAge: 86400
-            
+        # CORS headers come from the handler's `cors` option. Do not also set Cors here:
+        # browsers reject a response with two Access-Control-Allow-Origin headers.
+
   # CloudWatch Log Group
   McpLambdaLogGroup:
     Type: AWS::Logs::LogGroup

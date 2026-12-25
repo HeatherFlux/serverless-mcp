@@ -1,5 +1,6 @@
 import {
   InvalidParamsError,
+  McpError,
   PromptNotFoundError,
   ResourceNotFoundError,
   ToolExecutionError,
@@ -193,7 +194,8 @@ export class McpServer {
 
     try {
       const result = await this.toolProvider.callTool(name, args);
-      const resultText = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+      const resultText =
+        typeof result === 'string' ? result : (JSON.stringify(result, null, 2) ?? '');
 
       return {
         content: [
@@ -204,6 +206,10 @@ export class McpServer {
         ],
       };
     } catch (error) {
+      // Already a protocol error: keep its code and do not prefix the message twice
+      if (error instanceof McpError) {
+        throw error;
+      }
       throw new ToolExecutionError(name, error instanceof Error ? error.message : String(error));
     }
   }

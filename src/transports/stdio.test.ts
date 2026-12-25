@@ -62,24 +62,21 @@ describe('StdioTransport', () => {
   });
 
   describe('message receiving', () => {
-    it('should receive and parse JSON-RPC messages', (done) => {
+    it('should receive and parse JSON-RPC messages', async () => {
       const expectedMessage: JsonRpcMessage = {
         jsonrpc: '2.0',
         id: 1,
         method: 'test',
       };
 
-      transport.onMessage((message) => {
-        expect(message).toEqual(expectedMessage);
-
-        const metrics = transport.getMetrics();
-        expect(metrics.messagesReceived).toBe(1);
-        expect(metrics.bytesReceived).toBeGreaterThan(0);
-
-        done();
-      });
-
+      const received = new Promise((resolve) => transport.onMessage(resolve));
       mockStdin.push('{"jsonrpc":"2.0","id":1,"method":"test"}\n');
+
+      expect(await received).toEqual(expectedMessage);
+
+      const metrics = transport.getMetrics();
+      expect(metrics.messagesReceived).toBe(1);
+      expect(metrics.bytesReceived).toBeGreaterThan(0);
     });
 
     it('should handle invalid JSON gracefully', async () => {
@@ -147,17 +144,14 @@ describe('StdioTransport', () => {
       expect(transport.isConnected()).toBe(true);
     });
 
-    it('should handle stdin end event', (done) => {
+    it('should handle stdin end event', async () => {
       expect(transport.isConnected()).toBe(true);
 
-      mockStdin.on('end', () => {
-        setTimeout(() => {
-          expect(transport.isConnected()).toBe(false);
-          done();
-        }, 10);
-      });
-
+      const ended = new Promise((resolve) => mockStdin.on('end', resolve));
       mockStdin.push(null); // End the stream
+      await ended;
+
+      expect(transport.isConnected()).toBe(false);
     });
 
     it('should close gracefully', async () => {
