@@ -87,7 +87,7 @@ describe('ToolMiddleware', () => {
 
   describe('createTimingMiddleware', () => {
     it('should log execution time', async () => {
-      const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       const middleware = createTimingMiddleware();
 
       const finalHandler = vi.fn(async () => {
@@ -106,7 +106,7 @@ describe('ToolMiddleware', () => {
     });
 
     it('should log execution time on error', async () => {
-      const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       const middleware = createTimingMiddleware();
 
       const finalHandler = vi.fn(async () => {

@@ -14,10 +14,15 @@ export class McpResourceProvider implements ResourceProvider {
   private registry: ResourceRegistry;
   private cache?: ResourceCache;
   private subscriptions = new Map<string, Set<() => void>>();
+  /** A cache passed to the constructor applies to every resource */
+  private cacheAll: boolean;
+  /** Resources registered with `cache: true`, and their TTLs */
+  private cacheTtls = new Map<string, number | undefined>();
 
   constructor(registry?: ResourceRegistry, cache?: ResourceCache) {
     this.registry = registry ?? new DefaultResourceRegistry();
     this.cache = cache;
+    this.cacheAll = cache !== undefined;
   }
 
   async listResources(): Promise<McpResource[]> {
@@ -48,8 +53,8 @@ export class McpResourceProvider implements ResourceProvider {
       }
 
       // Cache the result
-      if (this.cache) {
-        this.cache.set(uri, contents);
+      if (this.cache && (this.cacheAll || this.cacheTtls.has(uri))) {
+        this.cache.set(uri, contents, this.cacheTtls.get(uri));
       }
 
       return contents;
@@ -81,9 +86,14 @@ export class McpResourceProvider implements ResourceProvider {
     this.validateResourceUri(resource.uri);
     this.registry.register(resource);
 
+    // Drop anything cached for a previous registration of this URI
+    this.cache?.delete(resource.uri);
+    this.cacheTtls.delete(resource.uri);
+
     // Set up caching if requested
-    if (options.cache && !this.cache) {
-      this.cache = new MemoryResourceCache(options.cacheTtl);
+    if (options.cache) {
+      this.cache ??= new MemoryResourceCache();
+      this.cacheTtls.set(resource.uri, options.cacheTtl);
     }
   }
 
@@ -91,6 +101,7 @@ export class McpResourceProvider implements ResourceProvider {
     this.registry.unregister(uri);
     this.subscriptions.delete(uri);
     this.cache?.delete(uri);
+    this.cacheTtls.delete(uri);
   }
 
   hasResource(uri: string): boolean {
@@ -101,15 +112,16 @@ export class McpResourceProvider implements ResourceProvider {
     this.registry.clear();
     this.subscriptions.clear();
     this.cache?.clear();
+    this.cacheTtls.clear();
   }
 
   // Notify subscribers of resource changes
   async notifyResourceChanged(uri: string): Promise<void> {
+    // Invalidate cache, whether or not anyone is subscribed
+    this.cache?.delete(uri);
+
     const callbacks = this.subscriptions.get(uri);
     if (callbacks) {
-      // Invalidate cache
-      this.cache?.delete(uri);
-
       // Notify all subscribers
       for (const callback of callbacks) {
         try {

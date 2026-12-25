@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { InvalidRequestError, McpError, ParseError } from './errors.js';
+import { InvalidRequestError, McpError } from './errors.js';
 import type {
   ErrorCode,
   JsonRpcMessage,
@@ -27,6 +27,15 @@ export type MessageHandler = (params: unknown, id?: string | number) => Promise<
 
 export type NotificationHandler = (params: unknown) => Promise<void> | void;
 
+const InitializeParamsSchema = z.object({
+  protocolVersion: z.string(),
+  capabilities: z.object({}).passthrough(),
+  clientInfo: z.object({
+    name: z.string(),
+    version: z.string(),
+  }),
+});
+
 export class McpProtocol {
   private messageId = 0;
   private pendingRequests = new Map<
@@ -49,22 +58,14 @@ export class McpProtocol {
 
   private setupCoreHandlers() {
     this.onRequest('initialize', this.handleInitialize.bind(this));
-    this.onNotification('initialized', () => {
-      // Client confirms initialization
-    });
+    this.onRequest('ping', () => ({}));
+    // Client confirms initialization; 'initialized' is kept for older clients
+    this.onNotification('notifications/initialized', () => {});
+    this.onNotification('initialized', () => {});
   }
 
   private async handleInitialize(params: unknown): Promise<unknown> {
-    const parseResult = z
-      .object({
-        protocolVersion: z.string(),
-        capabilities: z.object({}).passthrough(),
-        clientInfo: z.object({
-          name: z.string(),
-          version: z.string(),
-        }),
-      })
-      .safeParse(params);
+    const parseResult = InitializeParamsSchema.safeParse(params);
 
     if (!parseResult.success) {
       throw new InvalidRequestError('Invalid initialize params', parseResult.error);
@@ -101,7 +102,12 @@ export class McpProtocol {
     try {
       await this.processMessage(message);
     } catch (error) {
-      await this.handleMessageError(message, error);
+      try {
+        await this.handleMessageError(message, error);
+      } catch (sendError) {
+        // Nothing left to reply with; an unhandled rejection would end the process
+        console.error('Failed to send error response:', sendError);
+      }
     }
   }
 
@@ -133,13 +139,15 @@ export class McpProtocol {
   }
 
   private async handleMessageError(message: JsonRpcMessage, error: unknown): Promise<void> {
+    // Echo the id when there is a usable one, so the caller can match the error to its request
+    const rawId = typeof message === 'object' && message && 'id' in message ? message.id : null;
+    const id = typeof rawId === 'string' || typeof rawId === 'number' ? rawId : null;
+
     if (error instanceof z.ZodError) {
-      await this.sendErrorResponse(null, new ParseError('Invalid JSON-RPC message', error));
+      await this.sendErrorResponse(id, new InvalidRequestError('Invalid JSON-RPC message', error));
     } else if (error instanceof McpError) {
-      const id = 'id' in message ? message.id : null;
       await this.sendErrorResponse(id, error);
     } else {
-      const id = 'id' in message ? message.id : null;
       await this.sendErrorResponse(
         id,
         new McpError(
@@ -251,7 +259,8 @@ export class McpProtocol {
     const response: JsonRpcResponse = {
       jsonrpc: '2.0',
       id,
-      result,
+      // A response must carry a result; handlers that return nothing get an empty object
+      result: result ?? {},
     };
 
     await this.transport.send(response);

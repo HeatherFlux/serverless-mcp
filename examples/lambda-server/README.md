@@ -142,7 +142,7 @@ Key metrics:
 - **Runtime**: Node.js 20.x
 - **Memory**: 512 MB (adjustable)
 - **Timeout**: 30 seconds (max for Function URL streaming)
-- **CORS**: Configured for all origins (customize for production)
+- **CORS**: Set by the handler's `transport.cors` option (all origins here; customize for production)
 
 ### Environment Variables
 Set in `template.yaml`:
@@ -163,10 +163,8 @@ Environment:
    ```
 
 2. **CORS**: Restrict origins for production
-   ```yaml
-   Cors:
-     AllowOrigins:
-       - 'https://your-domain.com'
+   ```ts
+   transport: { cors: { origin: 'https://your-domain.com' } }
    ```
 
 3. **Monitoring**: Set up CloudWatch alarms
@@ -192,7 +190,7 @@ Environment:
 - Verify request/response format matches JSON-RPC 2.0
 
 ### CORS issues
-- Verify CORS configuration in template.yaml
+- Verify the handler's `transport.cors` option, and that the Function URL has no `Cors` of its own
 - Check browser console for specific CORS errors
 - Test with curl to isolate client issues
 

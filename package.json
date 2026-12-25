@@ -7,36 +7,36 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "import": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
     },
     "./core": {
-      "import": "./dist/core/index.js",
-      "types": "./dist/core/index.d.ts"
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js"
     },
     "./prompts": {
-      "import": "./dist/prompts/index.js",
-      "types": "./dist/prompts/index.d.ts"
+      "types": "./dist/prompts/index.d.ts",
+      "import": "./dist/prompts/index.js"
     },
     "./resources": {
-      "import": "./dist/resources/index.js",
-      "types": "./dist/resources/index.d.ts"
+      "types": "./dist/resources/index.d.ts",
+      "import": "./dist/resources/index.js"
     },
     "./tools": {
-      "import": "./dist/tools/index.js",
-      "types": "./dist/tools/index.d.ts"
+      "types": "./dist/tools/index.d.ts",
+      "import": "./dist/tools/index.js"
     },
     "./roots": {
-      "import": "./dist/roots/index.js",
-      "types": "./dist/roots/index.d.ts"
+      "types": "./dist/roots/index.d.ts",
+      "import": "./dist/roots/index.js"
     },
     "./transports": {
-      "import": "./dist/transports/index.js",
-      "types": "./dist/transports/index.d.ts"
+      "types": "./dist/transports/index.d.ts",
+      "import": "./dist/transports/index.js"
     },
     "./lambda": {
-      "import": "./dist/lambda/index.js",
-      "types": "./dist/lambda/index.d.ts"
+      "types": "./dist/lambda/index.d.ts",
+      "import": "./dist/lambda/index.js"
     }
   },
   "files": [
@@ -49,7 +49,7 @@
     "build": "npm run clean && npm run build:types && npm run build:esm",
     "build:all": "npm run build:types && npm run build:esm",
     "build:types": "tsc -p tsconfig.build.json",
-    "build:esm": "esbuild $(find src -name '*.ts' -not -name '*.test.ts' -not -name '*.spec.ts' | tr '\\n' ' ') --platform=node --target=node22 --format=esm --outdir=dist",
+    "build:esm": "esbuild $(find src -name '*.ts' -not -name '*.test.ts' -not -name '*.spec.ts' | tr '\\n' ' ') --platform=node --target=node18 --format=esm --outdir=dist",
     "dev": "tsx watch src/index.ts",
     "test": "vitest run && pnpm tsc --noEmit && pnpm lint",
     "test:watch": "vitest",
@@ -59,8 +59,7 @@
     "format": "biome format --write src",
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist",
-    "prepublishOnly": "npm run clean && npm run build:all",
-    "prepack": "npm run build:all"
+    "prepack": "npm run build"
   },
   "keywords": [
     "mcp",
@@ -80,7 +79,6 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
-    "@types/aws-lambda": "^8.10.143",
     "@types/node": "^22.10.1",
     "@vitest/coverage-v8": "^2.1.8",
     "esbuild": "^0.24.2",
@@ -89,15 +87,8 @@
     "vitest": "^2.1.8"
   },
   "dependencies": {
-    "@aws-sdk/types": "^3.696.0",
+    "@types/aws-lambda": "^8.10.143",
     "zod": "^3.24.1"
   },
-  "peerDependencies": {
-    "aws-lambda": "*"
-  },
-  "peerDependenciesMeta": {
-    "aws-lambda": {
-      "optional": true
-    }
-  }
+  "sideEffects": false
 }

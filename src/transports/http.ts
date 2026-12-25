@@ -98,12 +98,18 @@ export class HttpStreamingTransport implements Transport {
   }
 
   private handlePostRequest(req: IncomingMessage, res: ServerResponse): void {
-    let body = '';
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let tooLarge = false;
 
-    req.on('data', (chunk) => {
-      body += chunk;
+    req.on('data', (chunk: Buffer) => {
+      if (tooLarge) return;
 
-      if (body.length > this.options.maxMessageSize) {
+      size += chunk.length;
+      if (size > this.options.maxMessageSize) {
+        // Reply once, then drain and discard the rest of the body
+        tooLarge = true;
+        chunks.length = 0;
         res.writeHead(413, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
@@ -117,9 +123,15 @@ export class HttpStreamingTransport implements Transport {
         );
         return;
       }
+      chunks.push(chunk);
     });
 
     req.on('end', () => {
+      if (tooLarge) return;
+
+      // Decode once, so multi-byte characters split across chunks survive
+      const body = Buffer.concat(chunks).toString(this.options.encoding);
+
       try {
         this.metrics.bytesReceived += Buffer.byteLength(body, this.options.encoding);
 

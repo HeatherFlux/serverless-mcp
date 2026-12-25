@@ -43,7 +43,7 @@ export function resource(options: ResourceOptions = {}) {
       name,
       description: options.description,
       mimeType: options.mimeType,
-      handler: originalMethod.bind(target),
+      handler: originalMethod,
     });
 
     // Return original method
@@ -55,12 +55,16 @@ export function resource(options: ResourceOptions = {}) {
 export abstract class ResourceHandler {
   getResources(): ResourceDefinition[] {
     const metadata = getResourceMetadata(this.constructor);
-    return Array.from(metadata.resources.values());
+    return Array.from(metadata.resources.values(), (definition) => ({
+      ...definition,
+      handler: definition.handler.bind(this),
+    }));
   }
 
   getResource(uri: string): ResourceDefinition | undefined {
     const metadata = getResourceMetadata(this.constructor);
-    return metadata.resources.get(uri);
+    const definition = metadata.resources.get(uri);
+    return definition && { ...definition, handler: definition.handler.bind(this) };
   }
 
   hasResource(uri: string): boolean {

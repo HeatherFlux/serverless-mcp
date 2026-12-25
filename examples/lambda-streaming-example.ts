@@ -31,7 +31,7 @@ export const handler = LambdaMcpHandler.create(
     // Register a sample tool
     const toolProvider = new McpToolProvider();
 
-    toolProvider.addTool({
+    toolProvider.registerTool({
       name: 'echo',
       description: 'Echo back the provided message',
       inputSchema: {
@@ -47,7 +47,7 @@ export const handler = LambdaMcpHandler.create(
     });
 
     // Long-running tool that benefits from streaming
-    toolProvider.addTool({
+    toolProvider.registerTool({
       name: 'count',
       description: 'Count to a specified number with delays',
       inputSchema: {
@@ -58,7 +58,8 @@ export const handler = LambdaMcpHandler.create(
         },
         required: ['to'],
       },
-      handler: async ({ to, delay = 1000 }) => {
+      handler: async (args) => {
+        const { to, delay = 1000 } = args as { to: number; delay?: number };
         const results: number[] = [];
         for (let i = 1; i <= to; i++) {
           results.push(i);
@@ -93,6 +94,15 @@ export const handler = LambdaMcpHandler.create(
  *      --function-name streaming-mcp-server \
  *      --invoke-mode RESPONSE_STREAM \
  *      --auth-type NONE
+ *
+ *    A public URL needs both permissions below, or every request gets a 403.
+ *    They let anyone on the internet call the function.
+ *    aws lambda add-permission --function-name streaming-mcp-server \
+ *      --statement-id url --action lambda:InvokeFunctionUrl \
+ *      --principal '*' --function-url-auth-type NONE
+ *    aws lambda add-permission --function-name streaming-mcp-server \
+ *      --statement-id invoke --action lambda:InvokeFunction \
+ *      --principal '*' --invoked-via-function-url
  *
  * 4. Test the deployment:
  *    # Test JSON-RPC

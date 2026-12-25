@@ -70,14 +70,14 @@ export class ToolValidator {
 
     // Check required properties
     for (const requiredProp of required) {
-      if (!(requiredProp in args)) {
+      if (!Object.hasOwn(args, requiredProp)) {
         errors.push(`Missing required parameter: ${requiredProp}`);
       }
     }
 
     // Validate provided arguments against schema
     for (const [argName, argValue] of Object.entries(args)) {
-      const propSchema = properties[argName];
+      const propSchema = Object.hasOwn(properties, argName) ? properties[argName] : undefined;
 
       if (!propSchema) {
         errors.push(`Unexpected parameter: ${argName}`);

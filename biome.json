@@ -26,7 +26,8 @@
       "recommended": true,
       "complexity": {
         "noExcessiveCognitiveComplexity": "warn",
-        "noVoid": "off"
+        "noVoid": "off",
+        "noStaticOnlyClass": "off"
       },
       "style": {
         "useImportType": "error",

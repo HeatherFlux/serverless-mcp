@@ -12,6 +12,30 @@ import type {
   StreamifyResponse,
 } from './types.js';
 
+/** API Gateway (v1) has httpMethod; Function URLs and HTTP APIs (v2) nest it in requestContext. */
+function getHttpMethod(event: APIGatewayProxyEvent): string | undefined {
+  const v2 = event as { requestContext?: { http?: { method?: string } } };
+  return event.httpMethod ?? v2.requestContext?.http?.method;
+}
+
+function parseMessage(body: string): JsonRpcMessage {
+  const message: unknown = JSON.parse(body);
+  if (typeof message !== 'object' || message === null || Array.isArray(message)) {
+    throw new Error('Message must be a JSON-RPC object');
+  }
+  return message as JsonRpcMessage;
+}
+
+function errorBody(
+  id: string | number | null,
+  code: number,
+  message: string,
+  cause?: unknown,
+): string {
+  const data = cause instanceof Error ? cause.message : cause;
+  return JSON.stringify({ jsonrpc: '2.0', id, error: { code, message, data } });
+}
+
 /**
  * AWS Lambda transport implementation with support for both buffered and streaming responses.
  *
@@ -155,7 +179,10 @@ export class LambdaStreamingTransport implements Transport {
 
       const metadata = {
         statusCode: 200,
-        headers: this.getCorsHeaders(),
+        headers: {
+          ...this.getCorsHeaders(),
+          'Content-Type': getHttpMethod(event) === 'GET' ? 'text/event-stream' : 'application/json',
+        },
       };
 
       // Convert to HTTP response stream
@@ -219,7 +246,7 @@ export class LambdaStreamingTransport implements Transport {
     responseStream: HttpResponseStream,
     context: Context,
   ): Promise<void> {
-    const method = event.httpMethod;
+    const method = getHttpMethod(event);
 
     // Handle OPTIONS for CORS
     if (method === 'OPTIONS') {
@@ -230,7 +257,6 @@ export class LambdaStreamingTransport implements Transport {
 
     // Handle GET for SSE
     if (method === 'GET') {
-      responseStream.setContentType('text/event-stream');
       await this.handleSSEConnection(responseStream, context);
       return;
     }
@@ -253,50 +279,47 @@ export class LambdaStreamingTransport implements Transport {
         return;
       }
 
+      let message: JsonRpcMessage;
       try {
-        const message = JSON.parse(body) as JsonRpcMessage;
-        this.metrics.messagesReceived++;
-        this.metrics.bytesReceived += Buffer.byteLength(body, 'utf-8');
+        message = parseMessage(body);
+      } catch (error) {
+        this.metrics.errors++;
+        responseStream.write(errorBody(null, -32700, 'Parse error', error));
+        responseStream.end();
+        return;
+      }
 
+      this.metrics.messagesReceived++;
+      this.metrics.bytesReceived += Buffer.byteLength(body, 'utf-8');
+
+      // Notifications get no response, so do not wait for one
+      if (!('id' in message)) {
+        this.messageHandler?.(message);
+        responseStream.end();
+        return;
+      }
+
+      const timeoutMs = this.responseTimeout(context.getRemainingTimeInMillis());
+      let timer: NodeJS.Timeout | undefined;
+
+      try {
         // Process the message and get response
-        const responsePromise = new Promise<JsonRpcMessage>((resolve) => {
+        const responsePromise = new Promise<JsonRpcMessage>((resolve, reject) => {
           this.responseResolver = resolve;
+          timer = setTimeout(() => reject(new Error('Response timeout')), timeoutMs);
         });
 
-        if (this.messageHandler) {
-          this.messageHandler(message);
-        }
+        this.messageHandler?.(message);
 
-        const timeoutMs = Math.min(this.options.timeout, context.getRemainingTimeInMillis() - 1000);
-
-        const response = await Promise.race([
-          responsePromise,
-          new Promise<JsonRpcMessage>((_, reject) =>
-            setTimeout(() => reject(new Error('Timeout')), timeoutMs),
-          ),
-        ]);
-
-        const responseBody = JSON.stringify(response);
-        this.metrics.bytesSent += Buffer.byteLength(responseBody, 'utf-8');
-        this.metrics.messagesSent++;
-
-        responseStream.write(responseBody);
-        responseStream.end();
+        // send() records the metrics for this response
+        responseStream.write(JSON.stringify(await responsePromise));
       } catch (error) {
-        responseStream.write(
-          JSON.stringify({
-            jsonrpc: '2.0',
-            id: null,
-            error: {
-              code: -32700,
-              message: 'Parse error',
-              data: error instanceof Error ? error.message : String(error),
-            },
-          }),
-        );
-        responseStream.end();
+        this.metrics.errors++;
+        responseStream.write(errorBody(message.id, -32603, 'Internal error', error));
       } finally {
+        clearTimeout(timer);
         this.responseResolver = undefined;
+        responseStream.end();
       }
       return;
     }
@@ -347,13 +370,17 @@ export class LambdaStreamingTransport implements Transport {
     // Timeout handling
     const timeout = Math.min(this.options.timeout, context.getRemainingTimeInMillis() - 5000);
 
-    setTimeout(() => {
-      clearInterval(keepAliveInterval);
-      responseStream.write('event: timeout\n');
-      responseStream.write('data: {"status":"timeout"}\n\n');
-      responseStream.end();
-      this.currentStream = undefined;
-    }, timeout);
+    // Stay pending until the stream is finished, so the invocation is not cut short
+    await new Promise<void>((resolve) => {
+      setTimeout(() => {
+        clearInterval(keepAliveInterval);
+        responseStream.write('event: timeout\n');
+        responseStream.write('data: {"status":"timeout"}\n\n');
+        responseStream.end();
+        this.currentStream = undefined;
+        resolve();
+      }, timeout);
+    });
   }
 
   /**
@@ -389,7 +416,7 @@ export class LambdaStreamingTransport implements Transport {
     context: LambdaInvocationContext,
   ): Promise<APIGatewayProxyResult | StreamifyResponse> {
     const mcpEvent: LambdaMcpEvent = {
-      httpMethod: event.httpMethod as 'POST' | 'GET' | 'OPTIONS',
+      httpMethod: getHttpMethod(event) as 'POST' | 'GET' | 'OPTIONS',
       path: event.path,
       headers: event.headers as Record<string, string>,
       body: event.body || undefined,
@@ -431,12 +458,12 @@ export class LambdaStreamingTransport implements Transport {
    * - Handles notifications without waiting for responses
    *
    * @param event - Lambda MCP event with request data
-   * @param _context - Lambda invocation context (unused)
+   * @param context - Lambda invocation context, used to bound the response wait
    * @returns HTTP response with JSON-RPC result
    */
   private async handlePostRequest(
     event: LambdaMcpEvent,
-    _context: LambdaInvocationContext,
+    context: LambdaInvocationContext,
   ): Promise<APIGatewayProxyResult | StreamifyResponse> {
     if (!event.body) {
       return {
@@ -455,7 +482,7 @@ export class LambdaStreamingTransport implements Transport {
         ? Buffer.from(event.body, 'base64').toString('utf-8')
         : event.body;
 
-      if (body.length > this.options.maxMessageSize) {
+      if (Buffer.byteLength(body, 'utf-8') > this.options.maxMessageSize) {
         return {
           statusCode: 413,
           headers: this.getCorsHeaders(),
@@ -469,48 +496,42 @@ export class LambdaStreamingTransport implements Transport {
 
       this.metrics.bytesReceived += Buffer.byteLength(body, 'utf-8');
 
-      const message = JSON.parse(body) as JsonRpcMessage;
+      const message = parseMessage(body);
       this.metrics.messagesReceived++;
 
-      // Process the message and wait for response
-      if (this.messageHandler) {
-        // Only wait for response if this is a request (has id), not a notification
-        if ('id' in message && message.id !== undefined) {
-          const responsePromise = this.waitForResponse(message.id);
-          this.messageHandler(message);
-          const response = await responsePromise;
-
-          const responseBody = JSON.stringify(response);
-          this.metrics.bytesSent += Buffer.byteLength(responseBody, 'utf-8');
-          this.metrics.messagesSent++;
-
-          return {
-            statusCode: 200,
-            headers: {
-              ...this.getCorsHeaders(),
-              'Content-Type': 'application/json',
-            },
-            body: responseBody,
-          };
-        } else {
-          // Handle notification (no response expected)
-          this.messageHandler(message);
-          return {
-            statusCode: 204, // No Content
-            headers: this.getCorsHeaders(),
-            body: '',
-          };
-        }
+      if (!this.messageHandler) {
+        return {
+          statusCode: 500,
+          headers: this.getCorsHeaders(),
+          body: errorBody(
+            'id' in message ? message.id : null,
+            -32603,
+            'Internal error: No message handler',
+          ),
+        };
       }
 
+      // Notifications (no id) get no response
+      if (!('id' in message) || message.id === undefined) {
+        this.messageHandler(message);
+        return {
+          statusCode: 204, // No Content
+          headers: this.getCorsHeaders(),
+          body: '',
+        };
+      }
+
+      const responsePromise = this.waitForResponse(
+        message.id,
+        this.responseTimeout(context.remainingTimeInMillis),
+      );
+      this.messageHandler(message);
+
+      // send() records the metrics for this response
       return {
-        statusCode: 500,
-        headers: this.getCorsHeaders(),
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 'id' in message ? message.id : null,
-          error: { code: -32603, message: 'Internal error: No message handler' },
-        }),
+        statusCode: 200,
+        headers: { ...this.getCorsHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(await responsePromise),
       };
     } catch (error) {
       this.metrics.errors++;
@@ -518,17 +539,14 @@ export class LambdaStreamingTransport implements Transport {
       return {
         statusCode: 400,
         headers: this.getCorsHeaders(),
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: null,
-          error: {
-            code: -32700,
-            message: 'Parse error',
-            data: error instanceof Error ? error.message : String(error),
-          },
-        }),
+        body: errorBody(null, -32700, 'Parse error', error),
       };
     }
+  }
+
+  /** Time to wait for a response, leaving a second to reply before Lambda stops the function. */
+  private responseTimeout(remainingMs: number): number {
+    return Math.max(0, Math.min(this.options.timeout, remainingMs - 1000));
   }
 
   /**
@@ -576,7 +594,10 @@ export class LambdaStreamingTransport implements Transport {
    * @returns Promise that resolves with the response message
    * @throws Error if messageId is null/undefined or on timeout
    */
-  private waitForResponse(messageId: string | number | null): Promise<JsonRpcMessage> {
+  private waitForResponse(
+    messageId: string | number | null,
+    timeoutMs: number,
+  ): Promise<JsonRpcMessage> {
     return new Promise((resolve, reject) => {
       if (messageId === null || messageId === undefined) {
         reject(new Error('Cannot wait for response without message ID'));
@@ -586,7 +607,7 @@ export class LambdaStreamingTransport implements Transport {
       const timeout = setTimeout(() => {
         this.pendingResponses.delete(messageId);
         reject(new Error('Response timeout'));
-      }, this.options.timeout);
+      }, timeoutMs);
 
       this.pendingResponses.set(messageId, { resolve, reject, timeout });
     });
